@@ -33,6 +33,19 @@ de Dispositivos → confiar no perfil.
 A sessão fica salva no aparelho. *Ajustes → Desconectar este iPhone* revoga a
 sessão no Core.
 
+## Atualizações
+
+- **Interface** (telas, textos, correções do app): chega sozinha. Ao abrir, o
+  app baixa a versão nova publicada pelo CI na branch `web` do repositório do
+  app, confere o SHA-256 de cada arquivo e passa a usá-la na **próxima vez que
+  abrir**. Se a versão nova não abrir direito, o app volta sozinho para a anterior.
+- **Parte nativa** (áudio, plugins em Swift): precisa de IPA novo. O app mostra
+  o aviso **"Atualização disponível"** com o botão **Atualizar** (abre o
+  Scarlet com o IPA novo) e um botão para baixar o IPA no Safari, caso o
+  Scarlet não abra pelo link.
+- Ao mudar Swift, suba `JarvisNativeAPI` no `Info.plist` **e**
+  `jarvisNativeApi` no `package.json` (um teste confere que estão iguais).
+
 ## O que funciona e o que não funciona em sideload
 
 - ✅ Chamada de voz (Gemini Live nativo), conversa por texto, dispositivos
@@ -41,8 +54,7 @@ sessão no Core.
   *Associated Domains*. Ações que exigem prova forte de dono (ex.: mouse remoto)
   continuam bloqueadas pelo Core.
 - ❌ **Notificações push (APNs)** e NFC: exigem conta paga da Apple.
-- A interface vem **dentro do IPA**: o app não baixa tela nova da nuvem.
-  Atualização = instalar o IPA novo por cima (os dados e o pareamento ficam).
+- Reinstalar o IPA por cima mantém os dados e o pareamento.
 
 ## Desenvolvimento
 

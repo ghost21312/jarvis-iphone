@@ -44,7 +44,7 @@ export function Home({ devices, devicesError, core, tasks, notices, calling, cal
         <Reactor mode={mode} size={232} level={level} onClick={onCall} label={calling ? 'Voltar para a chamada' : 'Iniciar chamada com o Jarvis'} />
         <h1>{greeting()}, senhor.</h1>
         <p className={'status-line' + (coreOk === false ? ' bad' : '')}>{status}</p>
-        <button className="primary call-cta" type="button" onClick={onCall}>{calling ? 'Voltar para a chamada' : 'Falar com o Jarvis'}</button>
+        <button className="primary call-cta" type="button" onClick={onCall}>{calling ? 'Voltar para a chamada' : 'Ligar para o Jarvis'}</button>
       </section>
 
       <div className="grid-2">

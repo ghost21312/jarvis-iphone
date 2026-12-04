@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, History, Mic, Plus, Square, Trash2, X, AlertTriangle } from 'lucide-react'
-import { Empty, ErrorLine } from '../ui/kit'
+import { ArrowUp, History, Menu, Mic, Phone, PhoneOff, Plus, Square, Trash2, X, AlertTriangle, MessageSquarePlus } from 'lucide-react'
+import { Dot, Empty, ErrorLine, formatDuration } from '../ui/kit'
+import { Mascot, type MascotMood } from '../ui/Mascot'
+import type { CallCard } from '../core/callLog'
 import type { ChatApi } from '../core/useChat'
 import type { ChatSession } from '../core/types'
 import { haptic } from '../core/native'
@@ -11,11 +13,26 @@ const period = (chat: ChatSession) => {
   const days = Math.floor((today.getTime() - at.getTime()) / 86_400_000)
   return days <= 0 ? 'Hoje' : days === 1 ? 'Ontem' : days < 7 ? 'Últimos 7 dias' : 'Anteriores'
 }
+type Item = { kind: 'message'; at: number; message: ChatApi['messages'][number] } | { kind: 'card'; at: number; card: CallCard }
+/** Mensagens e cartões de chamada na ordem em que aconteceram. */
+export function timeline(messages: ChatApi['messages'], cards: CallCard[]): Item[] {
+  const items: Item[] = [
+    ...messages.map((message, index) => ({ kind: 'message' as const, at: Date.parse(message.at) || index, message })),
+    ...cards.map(card => ({ kind: 'card' as const, at: Date.parse(card.at) || 0, card })),
+  ]
+  return items.sort((a, b) => a.at - b.at)
+}
 const time = (iso: string) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '' }
 
-export function Chat({ chat, onCall, draft, onDraftUsed }: { chat: ChatApi; onCall: () => void; draft: string; onDraftUsed: () => void }) {
+type Props = {
+  chat: ChatApi; onCall: () => void; onMenu: () => void; draft: string; onDraftUsed: () => void
+  cards: CallCard[]; mood: MascotMood; level?: () => number; online: boolean | null; calling: boolean
+}
+
+export function Chat({ chat, onCall, onMenu, draft, onDraftUsed, cards, mood, level, online, calling }: Props) {
   const [text, setText] = useState('')
   const [history, setHistory] = useState(false)
+  const [actions, setActions] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true)
@@ -30,7 +47,7 @@ export function Chat({ chat, onCall, draft, onDraftUsed }: { chat: ChatApi; onCa
     void chat.send(draft)
   }, [draft, chat, onDraftUsed])
 
-  useEffect(() => { if (follow.current) list.current?.scrollTo({ top: list.current.scrollHeight }) }, [chat.messages, chat.preview])
+  useEffect(() => { if (follow.current) list.current?.scrollTo({ top: list.current.scrollHeight }) }, [chat.messages, chat.preview, cards])
   useEffect(() => {
     const el = input.current
     if (el) { el.style.height = 'auto'; el.style.height = Math.min(140, el.scrollHeight) + 'px' }
@@ -50,10 +67,13 @@ export function Chat({ chat, onCall, draft, onDraftUsed }: { chat: ChatApi; onCa
 
   return (
     <main className="screen chat">
-      <header className="screen-head">
-        <button type="button" className="icon-button" onClick={() => setHistory(true)} aria-label="Histórico de conversas"><History size={20} /></button>
-        <h2>Conversa</h2>
-        <button type="button" className="icon-button" onClick={() => { chat.newChat(); void haptic('light') }} aria-label="Nova conversa"><Plus size={22} /></button>
+      <header className="chat-head">
+        <button type="button" className="icon-button" onClick={onMenu} aria-label="Menu"><Menu size={22} /></button>
+        <div className="chat-hero">
+          <Mascot mood={chat.sending ? 'thinking' : mood} size={92} level={level} />
+          <span className="name-pill"><Dot tone={online === null ? 'dim' : online ? 'green' : 'red'} />Jarvis</span>
+        </div>
+        <button type="button" className={'phone-button' + (calling ? ' live' : '')} onClick={onCall} aria-label={calling ? 'Voltar para a chamada' : 'Ligar para o Jarvis'}><Phone size={21} /></button>
       </header>
 
       <div className="messages" ref={list} onScroll={event => {
@@ -61,10 +81,15 @@ export function Chat({ chat, onCall, draft, onDraftUsed }: { chat: ChatApi; onCa
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
       }}>
         {!chat.messages.length && !chat.loading && <Empty>Pergunte qualquer coisa, peça uma ação no PC ou uma pesquisa. Tudo o que você falar por voz também aparece aqui.</Empty>}
-        {chat.messages.filter(m => m.role !== 'system').map(message => (
-          <article key={message.id} className={'bubble ' + message.role + (message.channel === 'failed' ? ' failed' : '')}>
-            <p>{message.text}</p>
-            <small>{message.channel === 'failed' ? <><AlertTriangle size={12} /> não enviada · toque em enviar de novo</> : <>{/voice/.test(message.channel || '') ? 'voz · ' : ''}{time(message.at)}</>}</small>
+        {timeline(chat.messages.filter(m => m.role !== 'system'), cards.filter(card => card.chatId === chat.chatId)).map(item => item.kind === 'card' ? (
+          <article key={item.card.id} className="call-card">
+            <header><PhoneOff size={15} /><strong>Chamada encerrada</strong><span>· {formatDuration(item.card.durationMs)}</span><small>{time(item.card.at)}</small></header>
+            <p>{item.card.summary}</p>
+          </article>
+        ) : (
+          <article key={item.message.id} className={'bubble ' + item.message.role + (item.message.channel === 'failed' ? ' failed' : '')}>
+            <p>{item.message.text}</p>
+            <small>{item.message.channel === 'failed' ? <><AlertTriangle size={12} /> não enviada · toque em enviar de novo</> : <>{/voice/.test(item.message.channel || '') ? 'voz · ' : ''}{time(item.message.at)}</>}</small>
           </article>
         ))}
         {chat.sending && <article className="bubble assistant streaming"><p>{chat.preview || 'Processando'}<span className="cursor" /></p></article>}
@@ -73,7 +98,8 @@ export function Chat({ chat, onCall, draft, onDraftUsed }: { chat: ChatApi; onCa
       <ErrorLine text={chat.error} />
 
       <form className="composer" onSubmit={event => { event.preventDefault(); void submit() }}>
-        <textarea ref={input} value={text} rows={1} placeholder="Mensagem para o Jarvis" onChange={event => setText(event.target.value)}
+        <button type="button" className="composer-plus" onClick={() => setActions(true)} aria-label="Mais opções"><Plus size={22} /></button>
+        <textarea ref={input} value={text} rows={1} placeholder="Mensagem para Jarvis" onChange={event => setText(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !('ontouchstart' in window)) { event.preventDefault(); void submit() } }} aria-label="Mensagem" />
         {chat.sending
           ? <button type="button" className="send stop" onClick={chat.cancel} aria-label="Parar"><Square size={16} /></button>
@@ -81,6 +107,16 @@ export function Chat({ chat, onCall, draft, onDraftUsed }: { chat: ChatApi; onCa
             ? <button type="submit" className="send" aria-label="Enviar"><ArrowUp size={20} /></button>
             : <button type="button" className="send voice" onClick={onCall} aria-label="Falar por voz"><Mic size={20} /></button>}
       </form>
+
+      {actions && (
+        <div className="sheet" role="dialog" aria-modal="true" aria-label="Opções" onClick={() => setActions(false)}>
+          <div className="sheet-body compact" onClick={event => event.stopPropagation()}>
+            <button type="button" className="sheet-action" onClick={() => { chat.newChat(); setActions(false); void haptic('light') }}><MessageSquarePlus size={20} />Nova conversa</button>
+            <button type="button" className="sheet-action" onClick={() => { setActions(false); setHistory(true) }}><History size={20} />Conversas anteriores</button>
+            <button type="button" className="sheet-action" onClick={() => { setActions(false); onCall() }}><Phone size={20} />Ligar para o Jarvis</button>
+          </div>
+        </div>
+      )}
 
       {history && (
         <div className="sheet" role="dialog" aria-modal="true" aria-label="Histórico">

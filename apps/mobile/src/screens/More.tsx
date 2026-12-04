@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Bell, Brain, ChevronLeft, ChevronRight, ListChecks, LogOut, RefreshCw, Search, Settings, Trash2 } from 'lucide-react'
+import { Bell, Brain, ChevronLeft, ChevronRight, ListChecks, LogOut, MonitorSmartphone, RefreshCw, Search, Settings, Trash2 } from 'lucide-react'
 import { Empty, ErrorLine, Panel } from '../ui/kit'
 import type { Page } from '../core/navigation'
 import type { TaskItem } from '../core/tasks'
@@ -18,6 +18,8 @@ type Props = {
   onForget: (id: string) => Promise<void>
   onVolume: (value: number) => void
   onSignOut: () => void
+  onDevices: () => void
+  pcLabel?: string
   sessionExpires?: string
 }
 
@@ -35,6 +37,9 @@ export function More(props: Props) {
       <main className="screen more">
         <header className="screen-head"><span /><h2>Mais</h2><span /></header>
         <nav className="menu">
+          <button type="button" onClick={props.onDevices}>
+            <MonitorSmartphone size={22} /><span><strong>Dispositivos</strong><small>{props.pcLabel || 'PC, Core e este iPhone'}</small></span><ChevronRight size={18} />
+          </button>
           {ITEMS.map(item => {
             const Icon = item.icon
             return (

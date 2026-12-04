@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Phone } from 'lucide-react'
+import { Download, Phone, X } from 'lucide-react'
 import { TabBar, TopBar, formatDuration } from './ui/kit'
 import type { ReactorMode } from './ui/Reactor'
+import type { MascotMood } from './ui/Mascot'
 import { Pairing } from './screens/Pairing'
 import { Home } from './screens/Home'
 import { Chat } from './screens/Chat'
@@ -16,18 +17,23 @@ import { useCall } from './core/useCall'
 import { mergeTasks } from './core/tasks'
 import { haptic, onResume, setupStatusBar } from './core/native'
 import type { Destination, Page, Tab } from './core/navigation'
+import { loadCallCards, saveCallCard, type CallCard } from './core/callLog'
+import { checkForUpdate, confirmWebReady, DISMISS_KEY, scarletLink, type Latest } from './core/updates'
+import { primaryComputer, computerPresence } from './core/presence'
 
 export function App() {
   const [session, setSession] = useState<Session | null>(() => core.loadSession())
-  const [tab, setTab] = useState<Tab>('home')
+  const [tab, setTab] = useState<Tab>('chat')
   const [page, setPage] = useState<Page | null>(null)
   const [callVisible, setCallVisible] = useState(false)
   const [draft, setDraft] = useState('')
+  const [cards, setCards] = useState<CallCard[]>(() => loadCallCards())
+  const [update, setUpdate] = useState<Latest | null>(null)
 
   const signOut = useCallback(() => {
     const current = core.loadSession()
     if (current) void core.revoke(current).catch(() => { /* sessão já inválida */ })
-    core.saveSession(null); setSession(null); setTab('home'); setPage(null)
+    core.saveSession(null); setSession(null); setTab('chat'); setPage(null)
   }, [])
   // 401 do Core = sessão revogada/expirada: volta ao pareamento.
   const expired = useCallback(() => { core.saveSession(null); setSession(null) }, [])
@@ -36,12 +42,19 @@ export function App() {
   const navigate = useCallback((destination: Destination) => {
     setTab(destination.tab); setPage(destination.page ?? null); setCallVisible(false)
   }, [])
-  const call = useCall({ session, ensureChat: chat.ensureChat, onMessage: chat.append, onNavigate: navigate })
+  const onEnded = useCallback((card: CallCard) => setCards(saveCallCard(card)), [])
+  const call = useCall({ session, ensureChat: chat.ensureChat, onMessage: chat.append, onNavigate: navigate, onEnded })
 
-  useEffect(() => { void setupStatusBar() }, [])
+  useEffect(() => { void setupStatusBar(); confirmWebReady() }, [])
+
+  // Aviso de IPA novo (parte nativa mudou). Interface nova chega sozinha.
+  const lookForUpdate = useCallback(() => {
+    void checkForUpdate(core.deadline(undefined, 8000)).then(found => setUpdate(found?.latest ?? null)).catch(() => {})
+  }, [])
+  useEffect(() => { lookForUpdate() }, [lookForUpdate])
 
   // Status em tempo quase real. Intervalos pensados para não estourar a cota do Core.
-  const health = usePoll(useMemo(() => (signal: AbortSignal) => core.health(signal), []), 30_000)
+  const health = usePoll(useMemo(() => (signal: AbortSignal) => core.health(session, signal), [session]), 30_000)
   const devices = usePoll(useMemo(() => session ? (signal: AbortSignal) => core.devices(session, signal) : null, [session]), 10_000, expired)
   const tasks = usePoll(useMemo(() => session ? async (signal: AbortSignal) => {
     const [jobs, reminders] = await Promise.all([core.backgroundJobs(session, signal), core.reminders(session, signal)])
@@ -53,9 +66,9 @@ export function App() {
   // Voltou do segundo plano: atualiza presença do PC na hora.
   useEffect(() => {
     let dispose: (() => void) | null = null
-    void onResume(() => { devices.refresh(); health.refresh() }).then(remove => { dispose = remove })
+    void onResume(() => { devices.refresh(); health.refresh(); lookForUpdate() }).then(remove => { dispose = remove })
     return () => dispose?.()
-  }, [devices.refresh, health.refresh])
+  }, [devices.refresh, health.refresh, lookForUpdate])
 
   const startCall = useCallback(() => {
     setCallVisible(true)
@@ -73,23 +86,39 @@ export function App() {
   if (!session) return <Pairing onPaired={next => { core.saveSession(next); setSession(next) }} />
 
   const callMode: ReactorMode = call.open ? (call.state as ReactorMode) : 'idle'
+  const coreOnline = health.data ? health.data.ok : null
+  const mood: MascotMood = call.open ? (call.answeredAt ? (call.muted ? 'muted' : call.state as MascotMood) : 'connecting') : coreOnline === false ? 'offline' : 'idle'
+  const pc = devices.data ? primaryComputer(devices.data) : null
+  const presence = computerPresence(devices.data)
+  const pcLabel = pc ? `${pc.label || 'PC'} · ${presence === 'online' ? 'ligado e conectado' : 'desconectado'}` : undefined
+  const openTab = (next: Tab) => { setTab(next); if (next !== 'more') setPage(null); void haptic('light') }
   return (
-    <div className="app">
+    <div className={'app tab-' + tab}>
       <div className="backdrop" aria-hidden />
-      <TopBar coreOnline={health.data ? health.data.ok : null} />
+      {tab !== 'chat' && <TopBar coreOnline={coreOnline} />}
+      {update && (
+        <div className="update-banner" role="status">
+          <div><strong>Atualização disponível</strong><small>{update.notes || `Versão ${update.version} (build ${update.build}) com melhorias no app.`}</small></div>
+          <a className="update-go" href={scarletLink(update.ipaUrl)}>Atualizar</a>
+          <a className="icon-button" href={update.ipaUrl} target="_blank" rel="noreferrer" aria-label="Baixar o IPA no Safari"><Download size={18} /></a>
+          <button type="button" className="icon-button" aria-label="Agora não" onClick={() => { localStorage.setItem(DISMISS_KEY, String(update.build)); setUpdate(null) }}><X size={18} /></button>
+        </div>
+      )}
       {call.open && !callVisible && (
         <button type="button" className="call-pill" onClick={() => setCallVisible(true)}>
-          <Phone size={14} /> Em chamada · {call.muted ? 'mudo' : call.state === 'speaking' ? 'Jarvis falando' : 'ouvindo'} · <CallTimer since={call.startedAt} />
+          <Phone size={14} /> {call.answeredAt ? <>Em ligação · {call.muted ? 'mudo' : call.state === 'speaking' ? 'Jarvis falando' : 'ouvindo'} · <CallTimer since={call.answeredAt} /></> : 'Ligando…'}
         </button>
       )}
       <div className="content">
+        {tab === 'chat' && <Chat chat={chat} onCall={startCall} onMenu={() => openTab('more')} draft={draft} onDraftUsed={() => setDraft('')}
+          cards={cards} mood={mood} level={call.level} online={coreOnline} calling={call.open} />}
         {tab === 'home' && <Home devices={devices.data} devicesError={devices.error} core={health.data} tasks={tasks.data} notices={notices.data}
           calling={call.open} callMode={callMode} level={call.level} onCall={startCall} onAsk={ask} onOpen={navigate} />}
-        {tab === 'chat' && <Chat chat={chat} onCall={startCall} draft={draft} onDraftUsed={() => setDraft('')} />}
         {tab === 'devices' && <Devices devices={devices.data} error={devices.error} updatedAt={devices.updatedAt} loading={devices.loading} core={health.data} sessionExpires={session.expiresAt} onRefresh={() => { devices.refresh(); health.refresh() }} />}
-        {tab === 'more' && <More page={page} onPage={setPage} tasks={tasks} notices={notices} memory={memory} onForget={forget} onVolume={call.setVolume} onSignOut={signOut} sessionExpires={session.expiresAt} />}
+        {tab === 'more' && <More page={page} onPage={setPage} tasks={tasks} notices={notices} memory={memory} onForget={forget} onVolume={call.setVolume} onSignOut={signOut} sessionExpires={session.expiresAt}
+          onDevices={() => openTab('devices')} pcLabel={pcLabel} />}
       </div>
-      <TabBar tab={tab} onTab={next => { setTab(next); if (next !== 'more') setPage(null); void haptic('light') }} onCall={startCall} calling={call.open} />
+      <TabBar tab={tab} onTab={openTab} mood={mood} />
       {call.open && callVisible && <Call call={call} onMinimize={() => setCallVisible(false)} />}
     </div>
   )

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Home, MessageSquare, Phone, MonitorSmartphone, LayoutGrid } from 'lucide-react'
+import { Home, LayoutGrid } from 'lucide-react'
+import { Mascot, type MascotMood } from './Mascot'
 import type { Tab } from '../core/navigation'
 
 /** Cartão HUD com cantos marcados. */
@@ -41,29 +42,24 @@ export function TopBar({ coreOnline, title }: { coreOnline: boolean | null; titl
   )
 }
 
-const TABS: { id: Tab; label: string; icon: typeof Home }[] = [
-  { id: 'home', label: 'Início', icon: Home },
-  { id: 'chat', label: 'Conversa', icon: MessageSquare },
-  { id: 'devices', label: 'Dispositivos', icon: MonitorSmartphone },
-  { id: 'more', label: 'Mais', icon: LayoutGrid },
-]
-
-export function TabBar({ tab, onTab, onCall, calling }: { tab: Tab; onTab: (tab: Tab) => void; onCall: () => void; calling: boolean }) {
-  const button = (item: typeof TABS[number]) => {
-    const Icon = item.icon
-    return (
-      <button key={item.id} type="button" className={'tab' + (tab === item.id ? ' active' : '')} onClick={() => onTab(item.id)} aria-current={tab === item.id ? 'page' : undefined}>
-        <Icon size={21} strokeWidth={1.7} /><span>{item.label}</span>
-      </button>
-    )
-  }
+/**
+ * Barra inferior com três botões: Início (a conversa), o mascote no centro
+ * (painel do Jarvis: PC, Core, tarefas) e Mais (dispositivos, tarefas,
+ * memória, avisos, ajustes).
+ */
+export function TabBar({ tab, onTab, mood }: { tab: Tab; onTab: (tab: Tab) => void; mood: MascotMood }) {
+  const active = (id: Tab) => tab === id || (id === 'more' && tab === 'devices')
   return (
     <nav className="tabbar" aria-label="Navegação">
-      {button(TABS[0])}{button(TABS[1])}
-      <button type="button" className={'call-fab' + (calling ? ' live' : '')} onClick={onCall} aria-label={calling ? 'Voltar para a chamada' : 'Chamar o Jarvis'}>
-        <Phone size={24} strokeWidth={2} />
+      <button type="button" className={'tab' + (active('chat') ? ' active' : '')} onClick={() => onTab('chat')} aria-current={active('chat') ? 'page' : undefined}>
+        <Home size={22} strokeWidth={1.8} /><span>Início</span>
       </button>
-      {button(TABS[2])}{button(TABS[3])}
+      <button type="button" className={'tab-mascot' + (active('home') ? ' active' : '')} onClick={() => onTab('home')} aria-label="Painel do Jarvis" aria-current={active('home') ? 'page' : undefined}>
+        <Mascot mood={mood} size={58} />
+      </button>
+      <button type="button" className={'tab' + (active('more') ? ' active' : '')} onClick={() => onTab('more')} aria-current={active('more') ? 'page' : undefined}>
+        <LayoutGrid size={22} strokeWidth={1.8} /><span>Mais</span>
+      </button>
     </nav>
   )
 }

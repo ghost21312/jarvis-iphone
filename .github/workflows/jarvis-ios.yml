@@ -83,18 +83,34 @@ jobs:
           name: JARVIS-iPhone-sem-assinatura
           path: JARVIS.ipa
           retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: JARVIS-web
+          path: apps/mobile/dist
+          retention-days: 14
 
   release:
-    # Release "ipa-latest": baixar direto pelo Safari do iPhone e abrir no Scarlet.
+    # Release "ipa-latest" (IPA para o Scarlet) e branch "web" (interface nova
+    # que o app baixa sozinho + latest.json para o aviso de atualização).
     needs: ipa
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: JARVIS-iPhone-sem-assinatura
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: JARVIS-web
+          path: web-dist
       - name: Atualizar Release ipa-latest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,3 +121,28 @@ jobs:
           gh release create ipa-latest JARVIS.ipa --target "$GITHUB_SHA" --prerelease \
             --title "JARVIS iPhone – build ${{ github.run_number }} (${GITHUB_REF_NAME} @ ${GITHUB_SHA::7})" \
             --notes "IPA sem assinatura gerado pelo CI a partir de ${GITHUB_SHA}. Instale pelo Scarlet, Sideloadly ou AltStore. Veja apps/mobile/INSTALAR.md."
+      - name: Publicar interface e latest.json (branch web)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -eu
+          node apps/mobile/scripts/web-manifest.mjs web-dist "$BUILD" > web.json
+          VERSION=$(node -p "require('./apps/mobile/package.json').version")
+          API=$(node -p "require('./apps/mobile/package.json').jarvisNativeApi")
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git clone --quiet --depth 1 --branch web "$REMOTE" site 2>/dev/null; then :; else
+            mkdir site && git -C site init --quiet && git -C site checkout --quiet -b web && git -C site remote add origin "$REMOTE"
+          fi
+          mkdir -p "site/$BUILD" && cp -R web-dist/. "site/$BUILD/"
+          cp web.json site/web.json
+          printf '{"version":"%s","build":%s,"nativeApi":%s,"ipaUrl":"https://github.com/%s/releases/download/ipa-latest/JARVIS.ipa"}\n' \
+            "$VERSION" "$BUILD" "$API" "$GITHUB_REPOSITORY" > site/latest.json
+          # Guarda só as 3 interfaces mais recentes.
+          (cd site && ls -d [0-9]* 2>/dev/null | sort -n | head -n -3 | xargs -r rm -rf)
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit --quiet -m "Interface build $BUILD (${GITHUB_SHA::7})"
+          git push --quiet origin web

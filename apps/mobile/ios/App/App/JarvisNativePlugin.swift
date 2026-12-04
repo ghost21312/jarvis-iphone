@@ -27,7 +27,9 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
         CAPPluginMethod(name: "performPasskey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanNfc", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openDialer", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "webReady", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "appInfo", returnType: CAPPluginReturnPromise)
     ]
 
     private var nfcSession: NFCNDEFReaderSession?
@@ -49,6 +51,19 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
     private var playerHasPendingAudio = false
     private var pendingBuffers = 0
     private var playbackGeneration = UUID()
+    // Jitter buffer: segura o começo de cada trecho até juntar ~200 ms para
+    // a rede não esvaziar o player entre pacotes (estalos/picotes).
+    private var heldBuffers: [AVAudioPCMBuffer] = []
+    private var heldSeconds = 0.0
+    private var prerollScheduled = false
+    private let prerollSeconds = 0.2
+    private var pcmCarry = Data()
+    private var audioSessionReady = false
+    private var turnUnderruns = 0
+    private var totalUnderruns = 0
+    private var turnChunks = 0
+    private var drainedMidTurn = false
+    private var liveTurnOpen = false
     private var speakerWindow = Data()
     private var guardedInputPreRoll = Data()
     private var localSpeechActive = false
@@ -172,14 +187,34 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
         // diagnostics exposes the values after activation for latency tests.
         try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker])
         try audio.setPreferredSampleRate(48_000)
-        try audio.setPreferredIOBufferDuration(0.01)
+        // 20 ms: igual ao pacote do microfone e folga contra estalos.
+        try audio.setPreferredIOBufferDuration(0.02)
         try audio.setActive(true)
         // iOS may preserve the receiver route after an interruption. A Jarvis
         // conversation is hands-free, so explicitly restore speaker in that case.
         if audio.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
             try audio.overrideOutputAudioPort(.speaker)
         }
+        audioSessionReady = true
         return audio
+    }
+
+    /// Reconfigurar a sessão no meio da fala causa estalos: só configura se
+    /// ainda não estiver pronta (início da chamada ou volta de interrupção).
+    private func ensureAudioSession() throws -> AVAudioSession {
+        try audioSessionReady ? AVAudioSession.sharedInstance() : configureAudioSession()
+    }
+
+    private func resetPlayback() {
+        player.stop()
+        playerHasPendingAudio = false
+        pendingBuffers = 0
+        heldBuffers.removeAll()
+        heldSeconds = 0
+        prerollScheduled = false
+        pcmCarry.removeAll(keepingCapacity: true)
+        drainedMidTurn = false
+        playbackGeneration = UUID()
     }
 
     @objc func configureVoiceSession(_ call: CAPPluginCall) {
@@ -210,13 +245,11 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
                     self.audioEngine.inputNode.removeTap(onBus: 0)
                     self.inputInstalled = false
                 }
-                self.player.stop()
-                self.playerHasPendingAudio = false
-                self.pendingBuffers = 0
-                self.playbackGeneration = UUID()
+                self.resetPlayback()
                 self.audioEngine.stop()
                 let audio = AVAudioSession.sharedInstance()
                 try audio.setCategory(.playback, mode: .spokenAudio)
+                self.audioSessionReady = false
                 DispatchQueue.main.async { call.resolve(["active": false, "category": audio.category.rawValue]) }
             } catch {
                 DispatchQueue.main.async { call.reject("Não foi possível encerrar o áudio de voz.", "AUDIO_SESSION_FAILED", error) }
@@ -247,7 +280,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
     }
 
     private func startCaptureIfNeeded() throws -> [String: Any] {
-        let audio = try configureAudioSession()
+        let audio = try ensureAudioSession()
         if inputInstalled {
             return ["active": true, "sampleRate": 16_000, "chunkMs": 20,
                     "ioBufferDurationMs": Int((audio.ioBufferDuration * 1_000).rounded())]
@@ -373,10 +406,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
                 if playerHasPendingAudio {
                     audioQueue.async { [weak self] in
                         guard let self else { return }
-                        self.player.stop()
-                        self.playerHasPendingAudio = false
-                        self.pendingBuffers = 0
-                        self.playbackGeneration = UUID()
+                        self.resetPlayback()
                         self.releaseInputGate()
                         self.emit("nativeBargeIn")
                     }
@@ -530,6 +560,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
                     // fallback instead of reporting a silent reply.
                     var scheduled = false
                     audioQueue.sync {
+                        self.liveTurnOpen = true
                         guard self.liveCoreAuthorized else { return }
                         do {
                             try self.enqueuePcm(raw, rate: rate)
@@ -542,6 +573,9 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
                         played = true
                         part.removeValue(forKey: "inlineData")
                     }
+                    // Áudio não autorizado continua indo ao WebView só como
+                    // dado: o motor JS decide e devolve por playPcm (nativo).
+                    // Nunca há WebAudio junto do AVAudioEngine.
                 }
                 if !part.isEmpty { stripped.append(part) }
             }
@@ -552,7 +586,16 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
         }
         if let content = message["serverContent"] as? [String: Any],
            content["turnComplete"] as? Bool == true || content["interrupted"] as? Bool == true {
-            audioQueue.async { [weak self] in self?.liveCoreAuthorized = false }
+            audioQueue.async { [weak self] in
+                guard let self else { return }
+                self.liveCoreAuthorized = false
+                self.liveTurnOpen = false
+                self.drainedMidTurn = false
+                if !self.heldBuffers.isEmpty { self.flushHeld() } // resposta curta: toca já
+                self.emit("nativePlaybackStats", ["underruns": self.turnUnderruns, "chunks": self.turnChunks, "totalUnderruns": self.totalUnderruns])
+                self.turnUnderruns = 0
+                self.turnChunks = 0
+            }
         }
         if message["setupComplete"] != nil { emit("nativeLiveState", ["state": "connected"]) }
         emit("liveMessage", ["message": message])
@@ -597,7 +640,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
         outputGateLock.lock()
         outputGateUntil = Date.distantPast
         outputGateLock.unlock()
-        if clearPlayback { player.stop(); playerHasPendingAudio = false; pendingBuffers = 0; playbackGeneration = UUID() }
+        if clearPlayback { resetPlayback() }
         bridgeQueue.async { [weak self] in self?.speakerWindow.removeAll(keepingCapacity: true) }
     }
 
@@ -610,6 +653,8 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
             "outputLatencyMs": Int((audio.outputLatency * 1_000).rounded()),
             "route": audio.currentRoute.outputs.first?.portType.rawValue ?? "unknown",
             "nativeLiveActive": nativeLiveActive,
+            "underruns": totalUnderruns,
+            "prerollMs": Int(prerollSeconds * 1_000),
         ])
     }
 
@@ -621,10 +666,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
             playerAttached = true
             playerRate = rate
         } else if playerRate != rate {
-            player.stop()
-            playerHasPendingAudio = false
-            pendingBuffers = 0
-            playbackGeneration = UUID()
+            resetPlayback()
             audioEngine.disconnectNodeOutput(player)
             audioEngine.connect(player, to: audioEngine.mainMixerNode, format: format)
             playerRate = rate
@@ -633,29 +675,69 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
         if !player.isPlaying { player.play() }
     }
 
-    private func enqueuePcm(_ raw: Data, rate: Double) throws {
-        _ = try configureAudioSession()
+    private func enqueuePcm(_ incoming: Data, rate: Double) throws {
+        _ = try ensureAudioSession()
         try preparePlayer(rate: rate)
+        // Int16 = 2 bytes. Um pacote com número ímpar de bytes deixaria o
+        // próximo desalinhado (ruído): guarda o byte que sobra para o próximo.
+        var raw = pcmCarry
+        raw.append(incoming)
+        pcmCarry.removeAll(keepingCapacity: true)
+        if raw.count % 2 == 1 { pcmCarry.append(raw.removeLast()) }
+        let frames = raw.count / 2
+        guard frames > 0 else { return }
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(raw.count / 2)),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let channel = buffer.floatChannelData else {
             throw NSError(domain: "JarvisAudio", code: 2)
         }
         buffer.frameLength = buffer.frameCapacity
         raw.withUnsafeBytes { bytes in
             let samples = bytes.bindMemory(to: Int16.self)
-            for index in 0..<Int(buffer.frameLength) { channel[0][index] = Float(samples[index]) / 32768 }
+            for index in 0..<frames { channel[0][index] = Float(Int16(littleEndian: samples[index])) / 32768 }
         }
-        gateInput(for: max(0.35, Double(buffer.frameLength) / rate + 0.35))
+        let seconds = Double(frames) / rate
+        gateInput(for: max(0.35, seconds + prerollSeconds + 0.35))
         playerHasPendingAudio = true
+        turnChunks += 1
+        if pendingBuffers > 0 && heldBuffers.isEmpty { schedule(buffer); return }
+        // Player vazio: começo de fala ou rede atrasou (underrun). Junta um
+        // pouco antes de tocar, para não picotar.
+        if drainedMidTurn { turnUnderruns += 1; totalUnderruns += 1; drainedMidTurn = false }
+        heldBuffers.append(buffer)
+        heldSeconds += seconds
+        if heldSeconds >= prerollSeconds { flushHeld(); return }
+        if !prerollScheduled {
+            prerollScheduled = true
+            let generation = playbackGeneration
+            audioQueue.asyncAfter(deadline: .now() + prerollSeconds) { [weak self] in
+                guard let self, self.playbackGeneration == generation else { return }
+                self.flushHeld()
+            }
+        }
+    }
+
+    private func flushHeld() {
+        prerollScheduled = false
+        let buffers = heldBuffers
+        heldBuffers.removeAll()
+        heldSeconds = 0
+        for buffer in buffers { schedule(buffer) }
+    }
+
+    private func schedule(_ buffer: AVAudioPCMBuffer) {
         pendingBuffers += 1
         let generation = playbackGeneration
+        if !player.isPlaying { player.play() }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             self?.audioQueue.async {
                 guard let self, self.playbackGeneration == generation else { return }
                 self.pendingBuffers = max(0, self.pendingBuffers - 1)
-                self.playerHasPendingAudio = self.pendingBuffers > 0
-                if !self.playerHasPendingAudio { self.emit("nativePlaybackDrained") }
+                guard self.pendingBuffers == 0, self.heldBuffers.isEmpty else { return }
+                self.playerHasPendingAudio = false
+                // Se o turno ainda não acabou e chegar mais áudio, foi underrun.
+                if self.liveTurnOpen { self.drainedMidTurn = true }
+                self.emit("nativePlaybackDrained", ["underruns": self.turnUnderruns, "chunks": self.turnChunks])
             }
         }
     }
@@ -677,10 +759,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
     @objc func clearPcm(_ call: CAPPluginCall) {
         audioQueue.async { [weak self] in
             self?.liveCoreAuthorized = false
-            self?.player.stop()
-            self?.playerHasPendingAudio = false
-            self?.pendingBuffers = 0
-            self?.playbackGeneration = UUID()
+            self?.resetPlayback()
             self?.guardedInputPreRoll.removeAll(keepingCapacity: true)
             self?.releaseInputGate()
             DispatchQueue.main.async { call.resolve() }
@@ -700,7 +779,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
         let raw = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue ?? 0
         guard let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         if type == .began {
-            audioQueue.async { [weak self] in self?.player.pause() }
+            audioQueue.async { [weak self] in self?.player.pause(); self?.audioSessionReady = false }
             emit("nativeAudioInterruption", ["state": "began"])
             return
         }
@@ -740,6 +819,25 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
             // iOS provides the confirmation UI. The app can never dial silently.
             UIApplication.shared.open(url) { opened in call.resolve(["opened": opened]) }
         }
+    }
+
+    /// A interface confirma que abriu: a versão baixada vira "boa".
+    @objc func webReady(_ call: CAPPluginCall) {
+        let defaults = UserDefaults.standard
+        if let loaded = defaults.string(forKey: JarvisBridgeViewController.loadedKey),
+           defaults.string(forKey: JarvisBridgeViewController.pendingKey) == loaded {
+            defaults.removeObject(forKey: JarvisBridgeViewController.pendingKey)
+        }
+        call.resolve()
+    }
+
+    @objc func appInfo(_ call: CAPPluginCall) {
+        call.resolve([
+            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+            "build": JarvisBridgeViewController.embeddedBuild,
+            "nativeApi": JarvisBridgeViewController.nativeApi,
+            "webBuild": UserDefaults.standard.string(forKey: JarvisBridgeViewController.loadedKey) ?? "",
+        ])
     }
 
     @objc func capabilities(_ call: CAPPluginCall) {

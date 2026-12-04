@@ -12,8 +12,8 @@ const SCREENS: [RegExp, Destination][] = [
   [/^(memorias|memoria|minhas memorias)$/, { tab: 'more', page: 'memory' }],
   [/^(notificacoes|avisos|alertas)$/, { tab: 'more', page: 'notifications' }],
   [/^(ajustes|configuracoes|configuracao)$/, { tab: 'more', page: 'settings' }],
-  [/^(inicio|tela inicial|painel)$/, { tab: 'home' }],
-  [/^(conversa|chat|historico)$/, { tab: 'chat' }],
+  [/^(painel|status|resumo)$/, { tab: 'home' }],
+  [/^(inicio|tela inicial|conversa|chat|historico)$/, { tab: 'chat' }],
 ]
 
 const strip = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()

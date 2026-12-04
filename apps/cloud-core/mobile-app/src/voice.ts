@@ -333,6 +333,19 @@ export class VoiceController {
   }
   /** WEB COMPAT: low-latency Web Audio playback, using one slow volume stage. */
   private play(data: string, mime = '') {
+    const native = plugin()
+    if (native?.startNativeLive && native?.playPcm) {
+      // App nativo: um único caminho de som (AVAudioEngine com cancelamento de
+      // eco). WebAudio junto do motor nativo gerava estalos e eco.
+      const rate = Number(/rate=(\d+)/.exec(mime)?.[1] || 24000)
+      if (this.awaitingAudio && this.lastSpeechAt) { this.handlers.latency?.(Math.round(performance.now() - this.lastSpeechAt)); this.awaitingAudio = false }
+      this.retries = 0
+      this.nativePlaying = true
+      this.startSpokenClock()
+      this.handlers.state('speaking')
+      void native.playPcm({ data, rate }).catch(() => {})
+      return
+    }
     const ctx = this.context; if (!ctx) return
     if (this.awaitingAudio && this.lastSpeechAt) { this.handlers.latency?.(Math.round(performance.now() - this.lastSpeechAt)); this.awaitingAudio = false }
     const raw = Uint8Array.from(atob(data), value => value.charCodeAt(0)), rate = Number(/rate=(\d+)/.exec(mime)?.[1] || 24000)

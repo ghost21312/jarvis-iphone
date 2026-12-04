@@ -62,6 +62,19 @@ function clientId() {
   return id
 }
 
+/**
+ * Junta o cancelamento do chamador com um prazo. Não usa AbortSignal.any /
+ * AbortSignal.timeout, que só existem a partir do iOS 16/17.4.
+ */
+export function deadline(signal: AbortSignal | undefined, ms: number): AbortSignal {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), ms)
+  const forward = () => { clearTimeout(timer); controller.abort(signal?.reason) }
+  if (signal?.aborted) forward(); else signal?.addEventListener('abort', forward, { once: true })
+  controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+  return controller.signal
+}
+
 type RequestOptions = { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number; session?: Session | null }
 
 export async function request<T = any>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -69,13 +82,13 @@ export async function request<T = any>(path: string, options: RequestOptions = {
   const headers: Record<string, string> = {}
   if (session?.token) headers.authorization = 'Bearer ' + session.token
   if (body !== undefined) headers['content-type'] = 'application/json'
-  const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+  const signal = deadline(options.signal, timeoutMs)
   let response: Response
   try {
     response = await fetch(coreBase() + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal, cache: 'no-store' })
   } catch (error) {
     if (options.signal?.aborted) throw error
-    const timedOut = (error as Error)?.name === 'TimeoutError'
+    const timedOut = (error as Error)?.name === 'TimeoutError' || (signal.reason as Error)?.name === 'TimeoutError'
     throw new CoreError(timedOut ? 'O Core demorou demais para responder.' : 'Sem conexão com o Jarvis Core. Verifique a internet.', 0, timedOut ? 'timeout' : 'network')
   }
   const parsed = await response.json().catch(() => ({}))
@@ -96,12 +109,20 @@ export async function pair(code: string, label = 'iPhone (app JARVIS)'): Promise
 export const revoke = (session: Session) => request('/client/revoke', { method: 'POST', body: {}, session, timeoutMs: 8_000 })
 export const me = (session: Session, signal?: AbortSignal) => request<{ client: { label: string; expiresAt: string; lastSeen: string } }>('/client/me', { session, signal })
 
-/** /healthz é público: mede se o Core está de pé e a latência real até ele. */
-export async function health(signal?: AbortSignal): Promise<{ ok: boolean; latencyMs: number }> {
+/**
+ * Saúde do Core medida por uma rota do agente (tem CORS para o app). O /healthz
+ * público não manda Access-Control-Allow-Origin e no iPhone sempre "falhava".
+ * 200 ou 401/403 = o Core respondeu, então está de pé.
+ */
+export async function health(session: Session | null, signal?: AbortSignal): Promise<{ ok: boolean; latencyMs: number }> {
   const started = performance.now()
   try {
-    const response = await fetch(coreOrigin() + '/healthz', { cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000) })
-    return { ok: response.ok, latencyMs: Math.round(performance.now() - started) }
+    const response = await fetch(coreBase() + '/client/me', {
+      cache: 'no-store', signal: deadline(signal, 6000),
+      headers: session?.token ? { authorization: 'Bearer ' + session.token } : {},
+    })
+    const ok = response.ok || response.status === 401 || response.status === 403
+    return { ok, latencyMs: Math.round(performance.now() - started) }
   } catch (error) {
     if (signal?.aborted) throw error
     return { ok: false, latencyMs: Math.round(performance.now() - started) }
@@ -152,11 +173,11 @@ export async function readReplyStream(body: ReadableStream<Uint8Array>, preview:
  * usuário reenviar, o Core reconhece o mesmo ID e não executa a ação duas vezes.
  */
 export async function sendText(session: Session, input: { id: string; sessionId: string; text: string }, preview: (text: string) => void, signal: AbortSignal): Promise<ChatReply> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+  const limit = deadline(signal, 60_000)
   let response: Response
   try {
     response = await fetch(coreBase() + '/chat/respond', {
-      method: 'POST', signal: deadline, cache: 'no-store',
+      method: 'POST', signal: limit, cache: 'no-store',
       headers: { authorization: 'Bearer ' + session.token, 'content-type': 'application/json' },
       body: JSON.stringify({ ...input, channel: 'ios-app-text', surface: 'ios-app', stream: true }),
     })
