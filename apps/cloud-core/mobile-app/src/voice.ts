@@ -13,6 +13,8 @@ const b64 = (data: Uint8Array) => { let text = ''; for (const value of data) tex
 
 /** Native PCM stays outside the WebView; both transports use the Core's tools. */
 export class VoiceController {
+  /** Liga o modo full duplex rápido também no app nativo (só o app iPhone novo). */
+  static fastNative = false
   private visualEnergy = 0
   private visualStamp = 0
   /** Local envelope only: no new capture, upload or React render per PCM packet. */
@@ -95,9 +97,11 @@ export class VoiceController {
   private async connect() {
     if (!this.active) return
     const generation = ++this.generation; this.handlers.state('connecting')
-    // PWA gets conversational direct-audio fast path; native shells keep the
-    // established Core-gated protocol until their audio backend is upgraded.
-    this.fastDirect = !plugin()?.startNativeLive
+    // Full duplex rápido: o Live responde direto a conversa simples e só
+    // chama o Core para memória, ações, dados atuais e pesquisas. O app iPhone
+    // novo liga isso com VoiceController.fastNative; a casca antiga continua
+    // no protocolo "tudo pelo Core".
+    this.fastDirect = !plugin()?.startNativeLive || VoiceController.fastNative
     const creds = await api(this.session, '/voice/live-token', {
       method: 'POST',
       headers: this.fastDirect ? { 'x-jarvis-voice-mode': 'duplex-fast-v1' } : {},
@@ -125,6 +129,9 @@ export class VoiceController {
         this.listeners.push(await native.addListener('nativeBargeIn', () => { if (this.canBargeIn()) this.interrupt(true) }))
         this.listeners.push(await native.addListener('nativeVad', (event: any) => {
           if (this.active && event.event === 'speechStart' && this.canBargeIn()) this.speaker?.speechStart()
+          // O VAD nativo declara fim de fala após 700 ms de silêncio: a
+          // latência real conta do último som da pessoa.
+          if (this.active && event.event === 'speechEnd') { this.lastSpeechAt = performance.now() - 700; this.awaitingAudio = true }
         }))
         this.listeners.push(await native.addListener('nativePlaybackDrained', () => {
           this.flushSpoken()
@@ -139,7 +146,7 @@ export class VoiceController {
           this.speaker?.push(samples)
         }))
       }
-      await native.configureVoiceSession(); await native.startNativeLive({ token: creds.token, model: creds.model, config })
+      await native.configureVoiceSession(); await native.startNativeLive({ token: creds.token, model: creds.model, config, direct: this.fastDirect })
       if (this.muted) await native.stopNativeCapture()
       return
     }
@@ -237,6 +244,7 @@ export class VoiceController {
     for (const call of message.toolCall?.functionCalls || []) void this.tool(call)
     for (const id of message.toolCallCancellation?.ids || []) { this.calls.get(id)?.abort(); this.calls.delete(id); this.accepted.delete(id) }
     if (content.nativeAudioPlayed) {
+      if (this.awaitingAudio && this.lastSpeechAt) { this.handlers.latency?.(Math.round(performance.now() - this.lastSpeechAt)); this.awaitingAudio = false }
       this.retries = 0
       this.nativePlaying = true
       this.startSpokenClock()

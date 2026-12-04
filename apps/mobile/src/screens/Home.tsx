@@ -1,5 +1,5 @@
 import { Cpu, Cloud, ListChecks, Bell, ChevronRight, Sparkles } from 'lucide-react'
-import { Reactor, type ReactorMode } from '../ui/Reactor'
+import { Orb, type OrbMood } from '../ui/Orb'
 import { Dot, Panel } from '../ui/kit'
 import { computerPresence, greeting, primaryComputer, sinceLabel } from '../core/presence'
 import type { CoreDevice, Notice } from '../core/types'
@@ -13,7 +13,7 @@ type Props = {
   tasks: TaskItem[] | null
   notices: Notice[] | null
   calling: boolean
-  callMode: ReactorMode
+  callMode: OrbMood
   level: () => number
   onCall: () => void
   onAsk: (text: string) => void
@@ -32,7 +32,7 @@ export function Home({ devices, devicesError, core, tasks, notices, calling, cal
   const presence = computerPresence(devices)
   const active = tasks?.filter(task => task.status === 'active') || []
   const coreOk = core?.ok ?? null
-  const mode: ReactorMode = calling ? callMode : coreOk === false ? 'offline' : 'idle'
+  const mode: OrbMood = calling ? callMode : coreOk === false ? 'offline' : 'idle'
   const status = coreOk === null ? 'Verificando sistemas…'
     : !coreOk ? 'Core fora do ar. Funções na nuvem indisponíveis.'
     : presence === 'online' ? 'Todos os sistemas operacionais.'
@@ -41,7 +41,7 @@ export function Home({ devices, devicesError, core, tasks, notices, calling, cal
   return (
     <main className="screen home">
       <section className="hero">
-        <Reactor mode={mode} size={232} level={level} onClick={onCall} label={calling ? 'Voltar para a chamada' : 'Iniciar chamada com o Jarvis'} />
+        <Orb mood={mode} size={190} level={level} onClick={onCall} label={calling ? 'Voltar para a chamada' : 'Iniciar chamada com o Jarvis'} />
         <h1>{greeting()}, senhor.</h1>
         <p className={'status-line' + (coreOk === false ? ' bad' : '')}>{status}</p>
         <button className="primary call-cta" type="button" onClick={onCall}>{calling ? 'Voltar para a chamada' : 'Ligar para o Jarvis'}</button>

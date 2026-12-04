@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { KeyRound } from 'lucide-react'
-import { Reactor } from '../ui/Reactor'
+import { Orb } from '../ui/Orb'
 import { ErrorLine } from '../ui/kit'
 import { normalizePairingCode, pair } from '../core/client'
 import type { Session } from '../core/types'
@@ -22,7 +22,7 @@ export function Pairing({ onPaired }: { onPaired: (session: Session) => void }) 
   }
   return (
     <main className="pairing">
-      <Reactor mode={busy ? 'connecting' : 'idle'} size={200} />
+      <Orb mood={busy ? 'connecting' : 'idle'} size={170} />
       <h1>Conectar ao Jarvis</h1>
       <p>Este iPhone ainda não está autorizado no seu Jarvis Core.</p>
       <ol>

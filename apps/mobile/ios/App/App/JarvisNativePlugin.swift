@@ -56,7 +56,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
     private var heldBuffers: [AVAudioPCMBuffer] = []
     private var heldSeconds = 0.0
     private var prerollScheduled = false
-    private let prerollSeconds = 0.2
+    private let prerollSeconds = 0.12
     private var pcmCarry = Data()
     private var audioSessionReady = false
     private var turnUnderruns = 0
@@ -64,6 +64,10 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
     private var turnChunks = 0
     private var drainedMidTurn = false
     private var liveTurnOpen = false
+    /// Full duplex rápido: áudio do modelo toca na hora, exceto depois de uma
+    /// chamada de ferramenta no turno (aí só a resposta autorizada do Core).
+    private var liveDirect = false
+    private var liveToolPending = false
     private var speakerWindow = Data()
     private var guardedInputPreRoll = Data()
     private var localSpeechActive = false
@@ -443,6 +447,8 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
                 self.stopNativeLiveTransport(clearPlayback: false)
                 self.nativeLiveActive = true
                 self.liveCoreAuthorized = false
+                self.liveDirect = call.getBool("direct") ?? false
+                self.liveToolPending = false
                 self.liveGeneration = UUID()
                 let generation = self.liveGeneration
                 let escaped = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token
@@ -541,6 +547,9 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
             audioQueue.sync { guarded = self.playerHasPendingAudio || self.outputGateClosed }
             if guarded { content.removeValue(forKey: "interrupted"); message["serverContent"] = content }
         }
+        if message["toolCall"] != nil {
+            audioQueue.sync { self.liveToolPending = true }
+        }
         if var content = message["serverContent"] as? [String: Any],
            var turn = content["modelTurn"] as? [String: Any],
            let parts = turn["parts"] as? [[String: Any]] {
@@ -561,7 +570,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
                     var scheduled = false
                     audioQueue.sync {
                         self.liveTurnOpen = true
-                        guard self.liveCoreAuthorized else { return }
+                        guard self.liveCoreAuthorized || (self.liveDirect && !self.liveToolPending) else { return }
                         do {
                             try self.enqueuePcm(raw, rate: rate)
                             scheduled = true
@@ -589,6 +598,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
             audioQueue.async { [weak self] in
                 guard let self else { return }
                 self.liveCoreAuthorized = false
+                self.liveToolPending = false
                 self.liveTurnOpen = false
                 self.drainedMidTurn = false
                 if !self.heldBuffers.isEmpty { self.flushHeld() } // resposta curta: toca já
@@ -630,6 +640,7 @@ public final class JarvisNativePlugin: CAPPlugin, CAPBridgedPlugin, NFCNDEFReade
     private func stopNativeLiveTransport(clearPlayback: Bool) {
         nativeLiveActive = false
         liveCoreAuthorized = false
+        liveToolPending = false
         liveGeneration = UUID()
         liveSocket?.cancel(with: .goingAway, reason: nil)
         liveSocket = nil

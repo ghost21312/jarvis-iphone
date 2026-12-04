@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Download, Phone, X } from 'lucide-react'
 import { TabBar, TopBar, formatDuration } from './ui/kit'
-import type { ReactorMode } from './ui/Reactor'
-import type { MascotMood } from './ui/Mascot'
+import type { OrbMood } from './ui/Orb'
 import { Pairing } from './screens/Pairing'
 import { Home } from './screens/Home'
 import { Chat } from './screens/Chat'
@@ -85,9 +84,9 @@ export function App() {
 
   if (!session) return <Pairing onPaired={next => { core.saveSession(next); setSession(next) }} />
 
-  const callMode: ReactorMode = call.open ? (call.state as ReactorMode) : 'idle'
+  const callMode: OrbMood = call.open ? (call.state as OrbMood) : 'idle'
   const coreOnline = health.data ? health.data.ok : null
-  const mood: MascotMood = call.open ? (call.answeredAt ? (call.muted ? 'muted' : call.state as MascotMood) : 'connecting') : coreOnline === false ? 'offline' : 'idle'
+  const mood: OrbMood = call.open ? (call.answeredAt ? (call.muted ? 'muted' : call.state as OrbMood) : 'connecting') : coreOnline === false ? 'offline' : 'idle'
   const pc = devices.data ? primaryComputer(devices.data) : null
   const presence = computerPresence(devices.data)
   const pcLabel = pc ? `${pc.label || 'PC'} · ${presence === 'online' ? 'ligado e conectado' : 'desconectado'}` : undefined
@@ -111,7 +110,8 @@ export function App() {
       )}
       <div className="content">
         {tab === 'chat' && <Chat chat={chat} onCall={startCall} onMenu={() => openTab('more')} draft={draft} onDraftUsed={() => setDraft('')}
-          cards={cards} mood={mood} level={call.level} online={coreOnline} calling={call.open} />}
+          cards={cards} mood={mood} level={call.level} online={coreOnline} calling={call.open}
+          status={coreOnline === false ? 'Core fora do ar' : coreOnline === null ? 'Conectando…' : presence === 'online' ? 'Online · PC conectado' : 'Online · PC desligado'} />}
         {tab === 'home' && <Home devices={devices.data} devicesError={devices.error} core={health.data} tasks={tasks.data} notices={notices.data}
           calling={call.open} callMode={callMode} level={call.level} onCall={startCall} onAsk={ask} onOpen={navigate} />}
         {tab === 'devices' && <Devices devices={devices.data} error={devices.error} updatedAt={devices.updatedAt} loading={devices.loading} core={health.data} sessionExpires={session.expiresAt} onRefresh={() => { devices.refresh(); health.refresh() }} />}

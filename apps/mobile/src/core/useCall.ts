@@ -15,7 +15,11 @@ import { startRingtone } from './ringtone'
 import { collectTurn, summarizeCall, type CallCard, type CallTurn } from './callLog'
 
 /** Tempo mínimo "chamando" antes de atender, para soar como uma ligação. */
-const MIN_RING_MS = 1600
+const MIN_RING_MS = 1200
+
+// Modo full duplex rápido: conversa simples responde direto pela voz (como os
+// apps de voz em tempo real); memória, ações e pesquisas continuam no Core.
+VoiceController.fastNative = true
 
 export type CallState = VoiceState
 export type CallApi = ReturnType<typeof useCall>
@@ -47,6 +51,8 @@ export function useCall({ session, ensureChat, onMessage, onNavigate, onEnded }:
   const [startedAt, setStartedAt] = useState(0)
   /** 0 = ainda chamando; depois, a hora em que o Jarvis "atendeu". */
   const [answeredAt, setAnsweredAt] = useState(0)
+  /** Tempo entre você parar de falar e o Jarvis começar a responder. */
+  const [latencyMs, setLatencyMs] = useState(0)
   const controller = useRef<VoiceController | null>(null)
   const generation = useRef(0)
   const handlers = useRef({ onMessage, onNavigate, onEnded })
@@ -77,7 +83,7 @@ export function useCall({ session, ensureChat, onMessage, onNavigate, onEnded }:
     const current = ++generation.current
     setOpen(true); setError(''); setHeard(''); setSpoken(''); setMuted(false); setRoute('')
     const began = Date.now()
-    setState('connecting'); setStartedAt(began); setAnsweredAt(0)
+    setState('connecting'); setStartedAt(began); setAnsweredAt(0); setLatencyMs(0)
     turns.current = []
     call.current = { chatId: '', startedAt: began, answeredAt: 0 }
     stopRing(); ring.current = startRingtone()
@@ -96,6 +102,7 @@ export function useCall({ session, ensureChat, onMessage, onNavigate, onEnded }:
         heard: text => { setHeard(text); turns.current = collectTurn(turns.current, 'heard', text) },
         spoken: text => { setSpoken(text); turns.current = collectTurn(turns.current, 'spoken', text) },
         error: message => setError(friendlyVoiceError(message)),
+        latency: ms => { if (ms > 0 && ms < 30_000) setLatencyMs(ms) },
         message: (message: any) => handlers.current.onMessage(message),
         navigate: (text: string) => {
           const destination = appDestination(text)
@@ -148,5 +155,5 @@ export function useCall({ session, ensureChat, onMessage, onNavigate, onEnded }:
   useEffect(() => { if (!session && controller.current) void stop() }, [session, stop])
   useEffect(() => () => { ++generation.current; ring.current?.(); void controller.current?.stop(); void keepAwake(false) }, [])
 
-  return { open, state, heard, spoken, muted, error, route, startedAt, answeredAt, level, start, stop, toggleMute, setVolume }
+  return { open, state, heard, spoken, muted, error, route, startedAt, answeredAt, latencyMs, level, start, stop, toggleMute, setVolume }
 }

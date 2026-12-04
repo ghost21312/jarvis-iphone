@@ -23,7 +23,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>JarvisNativeAPI</key>
-	<integer>2</integer>
+	<integer>3</integer>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
     <key>CADisableMinimumFrameDurationOnPhone</key>

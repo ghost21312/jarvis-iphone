@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Gera o ícone (1024) e a splash (2732) do app a partir do mesmo desenho do
- * núcleo usado na interface. Uso: node scripts/make-icons.mjs
+ * Gera o ícone (1024) e a splash (2732) do app com o orbe do Jarvis
+ * (mesmo desenho da interface). Uso: node scripts/make-icons.mjs
  */
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -12,34 +12,33 @@ const assets = fileURLToPath(new URL('../ios/App/App/Assets.xcassets/', import.m
 
 const html = (size, scale, background) => `<!doctype html><html><body style="margin:0;background:${background}">
 <canvas id="c" width="${size}" height="${size}"></canvas><script>
-const c = document.getElementById('c').getContext('2d'), S = ${size}, k = ${scale}, m = S / 2, rgb = '95,212,255'
-const bg = c.createRadialGradient(m, m, 0, m, m, S * .75)
-bg.addColorStop(0, '#0b2a3d'); bg.addColorStop(.55, '#04121c'); bg.addColorStop(1, '#010509')
+const c = document.getElementById('c').getContext('2d'), S = ${size}, m = S / 2, r = S * ${scale} / 2
+const rgba = (k, a) => 'rgba(' + k.join(',') + ',' + a + ')'
+const bg = c.createRadialGradient(m, S * .2, 0, m, m, S * .8)
+bg.addColorStop(0, '#16204a'); bg.addColorStop(.6, '#080b18'); bg.addColorStop(1, '#05070c')
 c.fillStyle = bg; c.fillRect(0, 0, S, S)
-const R = S * k
-const halo = c.createRadialGradient(m, m, R * .05, m, m, R * .5)
-halo.addColorStop(0, 'rgba(' + rgb + ',.45)'); halo.addColorStop(.4, 'rgba(' + rgb + ',.10)'); halo.addColorStop(1, 'rgba(0,0,0,0)')
+const halo = c.createRadialGradient(m, m, r * .6, m, m, r * 1.6)
+halo.addColorStop(0, 'rgba(70,150,255,.45)'); halo.addColorStop(.5, 'rgba(130,100,255,.14)'); halo.addColorStop(1, 'rgba(0,0,0,0)')
 c.fillStyle = halo; c.fillRect(0, 0, S, S)
-function ring(r, w, a, n, gap, off) {
-  c.lineWidth = w; c.strokeStyle = 'rgba(' + rgb + ',' + a + ')'
-  const step = Math.PI * 2 / n
-  for (let i = 0; i < n; i++) { c.beginPath(); c.arc(m, m, r, off + i * step, off + (i + 1) * step - gap); c.stroke() }
+c.save(); c.beginPath(); c.arc(m, m, r, 0, Math.PI * 2); c.clip()
+const base = c.createRadialGradient(m, m - r * .2, r * .1, m, m, r)
+base.addColorStop(0, '#2a5fc0'); base.addColorStop(1, '#2a2a8a')
+c.fillStyle = base; c.fillRect(m - r, m - r, r * 2, r * 2)
+c.globalCompositeOperation = 'lighter'
+const lights = [[[64,156,255],-.45,-.2],[[56,225,255],.25,-.35],[[140,100,255],.35,.3],[[40,110,230],-.3,.38]]
+for (const [k, dx, dy] of lights) {
+  const x = m + dx * r, y = m + dy * r, g = c.createRadialGradient(x, y, 0, x, y, r * .9)
+  g.addColorStop(0, rgba(k, .8)); g.addColorStop(.55, rgba(k, .28)); g.addColorStop(1, rgba(k, 0))
+  c.fillStyle = g; c.fillRect(m - r, m - r, r * 2, r * 2)
 }
-ring(R * .44, R * .012, .7, 3, .5, -.3)
-ring(R * .40, R * .004, .45, 60, .06, 0)
-c.shadowColor = 'rgba(' + rgb + ',1)'; c.shadowBlur = R * .04
-c.beginPath(); c.arc(m, m, R * .33, 0, Math.PI * 2); c.lineWidth = R * .008; c.strokeStyle = 'rgba(' + rgb + ',.85)'; c.stroke()
-c.shadowBlur = 0
-ring(R * .25, R * .022, .9, 6, .35, .2)
-ring(R * .205, R * .004, .55, 24, .08, 0)
-const core = R * .14
-c.beginPath()
-for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + Math.PI / 6; const x = m + Math.cos(a) * core, y = m + Math.sin(a) * core; i ? c.lineTo(x, y) : c.moveTo(x, y) }
-c.closePath()
-const fill = c.createRadialGradient(m, m, 0, m, m, core)
-fill.addColorStop(0, 'rgba(255,255,255,1)'); fill.addColorStop(.45, 'rgba(' + rgb + ',.9)'); fill.addColorStop(1, 'rgba(' + rgb + ',.2)')
-c.fillStyle = fill; c.shadowColor = 'rgba(' + rgb + ',1)'; c.shadowBlur = R * .08; c.fill(); c.shadowBlur = 0
-c.lineWidth = R * .006; c.strokeStyle = 'rgba(' + rgb + ',1)'; c.stroke()
+c.globalCompositeOperation = 'source-over'
+const rim = c.createRadialGradient(m, m, r * .78, m, m, r)
+rim.addColorStop(0, 'rgba(150,230,255,0)'); rim.addColorStop(1, 'rgba(190,240,255,.55)')
+c.fillStyle = rim; c.fillRect(m - r, m - r, r * 2, r * 2)
+const shine = c.createRadialGradient(m - r * .3, m - r * .42, 0, m - r * .3, m - r * .42, r * .55)
+shine.addColorStop(0, 'rgba(255,255,255,.35)'); shine.addColorStop(1, 'rgba(255,255,255,0)')
+c.fillStyle = shine; c.fillRect(m - r, m - r, r * 2, r * 2)
+c.restore()
 </script></body></html>`
 
 const browser = await chromium.launch()
@@ -49,9 +48,9 @@ async function render(size, scale, file, background) {
   await page.locator('#c').screenshot({ path: file, omitBackground: false })
   await page.close()
 }
-await render(1024, .98, assets + 'AppIcon.appiconset/AppIcon-512@2x.png', '#02060a')
+await render(1024, .62, assets + 'AppIcon.appiconset/AppIcon-512@2x.png', '#05070c')
 for (const name of ['splash-2732x2732.png', 'splash-2732x2732-1.png', 'splash-2732x2732-2.png']) {
-  await render(2732, .34, assets + 'Splash.imageset/' + name, '#02060a')
+  await render(2732, .22, assets + 'Splash.imageset/' + name, '#05070c')
 }
 await browser.close()
 console.log('ICONS_OK')

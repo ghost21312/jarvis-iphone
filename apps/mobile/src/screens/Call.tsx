@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, Mic, MicOff, PhoneOff, RotateCcw, Volume2 } from 'lucide-react'
-import { Mascot, type MascotMood } from '../ui/Mascot'
+import { Orb, type OrbMood } from '../ui/Orb'
 import { formatDuration } from '../ui/kit'
 import { readVoiceGain, type CallApi } from '../core/useCall'
 
@@ -16,8 +16,8 @@ export function Call({ call, onMinimize }: { call: CallApi; onMinimize: () => vo
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t) }, [])
   const failed = call.state === 'error'
   const ringing = !call.answeredAt && !failed
-  const mood: MascotMood = failed ? 'error' : ringing ? 'connecting' : call.muted ? 'muted' : (call.state as MascotMood)
-  const size = Math.min(210, Math.round(window.innerWidth * .52))
+  const mood: OrbMood = failed ? 'error' : ringing ? 'connecting' : call.muted ? 'muted' : (call.state as OrbMood)
+  const size = Math.min(230, Math.round(window.innerWidth * .58))
 
   return (
     <div className={'call' + (ringing ? ' ringing' : '')} role="dialog" aria-modal="true" aria-label="Ligação com o Jarvis">
@@ -27,12 +27,12 @@ export function Call({ call, onMinimize }: { call: CallApi; onMinimize: () => vo
       </header>
 
       <div className="call-hero">
-        <div className="call-mascot"><Mascot mood={mood} size={size} level={call.level} /></div>
+        <div className="call-orb"><Orb mood={mood} size={size} level={call.level} /></div>
         <h1>Jarvis</h1>
         <p className="call-status" aria-live="polite">
           {failed ? 'Conexão perdida' : ringing ? <>Ligando<span className="ellipsis" /></> : formatDuration(now - call.answeredAt)}
         </p>
-        {!ringing && !failed && <p className={'call-state state-' + call.state}>{LABEL[call.state] || ''}</p>}
+        {!ringing && !failed && <p className={'call-state state-' + call.state}>{LABEL[call.state] || ''}{call.latencyMs > 0 && <span className="latency"> · resposta em {(call.latencyMs / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s</span>}</p>}
       </div>
 
       <section className="captions" aria-live="polite">

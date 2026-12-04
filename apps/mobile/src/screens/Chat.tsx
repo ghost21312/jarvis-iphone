@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, History, Menu, Mic, Phone, PhoneOff, Plus, Square, Trash2, X, AlertTriangle, MessageSquarePlus } from 'lucide-react'
 import { Dot, Empty, ErrorLine, formatDuration } from '../ui/kit'
-import { Mascot, type MascotMood } from '../ui/Mascot'
+import { Orb, type OrbMood } from '../ui/Orb'
 import type { CallCard } from '../core/callLog'
 import type { ChatApi } from '../core/useChat'
 import type { ChatSession } from '../core/types'
@@ -26,10 +26,10 @@ const time = (iso: string) => { const d = new Date(iso); return Number.isFinite(
 
 type Props = {
   chat: ChatApi; onCall: () => void; onMenu: () => void; draft: string; onDraftUsed: () => void
-  cards: CallCard[]; mood: MascotMood; level?: () => number; online: boolean | null; calling: boolean
+  cards: CallCard[]; mood: OrbMood; level?: () => number; online: boolean | null; calling: boolean; status: string
 }
 
-export function Chat({ chat, onCall, onMenu, draft, onDraftUsed, cards, mood, level, online, calling }: Props) {
+export function Chat({ chat, onCall, onMenu, draft, onDraftUsed, cards, mood, level, online, calling, status }: Props) {
   const [text, setText] = useState('')
   const [history, setHistory] = useState(false)
   const [actions, setActions] = useState(false)
@@ -70,8 +70,11 @@ export function Chat({ chat, onCall, onMenu, draft, onDraftUsed, cards, mood, le
       <header className="chat-head">
         <button type="button" className="icon-button" onClick={onMenu} aria-label="Menu"><Menu size={22} /></button>
         <div className="chat-hero">
-          <Mascot mood={chat.sending ? 'thinking' : mood} size={92} level={level} />
-          <span className="name-pill"><Dot tone={online === null ? 'dim' : online ? 'green' : 'red'} />Jarvis</span>
+          <Orb mood={chat.sending ? 'thinking' : mood} size={34} level={level} />
+          <div>
+            <strong>Jarvis</strong>
+            <small><Dot tone={online === null ? 'dim' : online ? 'green' : 'red'} />{status}</small>
+          </div>
         </div>
         <button type="button" className={'phone-button' + (calling ? ' live' : '')} onClick={onCall} aria-label={calling ? 'Voltar para a chamada' : 'Ligar para o Jarvis'}><Phone size={21} /></button>
       </header>
@@ -80,7 +83,7 @@ export function Chat({ chat, onCall, onMenu, draft, onDraftUsed, cards, mood, le
         const el = event.currentTarget
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
       }}>
-        {!chat.messages.length && !chat.loading && <Empty>Pergunte qualquer coisa, peça uma ação no PC ou uma pesquisa. Tudo o que você falar por voz também aparece aqui.</Empty>}
+        {!chat.messages.length && !chat.loading && <div className="chat-welcome"><Orb mood={mood} size={120} level={level} /><h2>Como posso ajudar, senhor?</h2><p>Escreva, ou toque no telefone para conversar por voz.</p></div>}
         {timeline(chat.messages.filter(m => m.role !== 'system'), cards.filter(card => card.chatId === chat.chatId)).map(item => item.kind === 'card' ? (
           <article key={item.card.id} className="call-card">
             <header><PhoneOff size={15} /><strong>Chamada encerrada</strong><span>· {formatDuration(item.card.durationMs)}</span><small>{time(item.card.at)}</small></header>
