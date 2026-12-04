@@ -1,0 +1,87 @@
+{
+  "source": "FOCO PRINCIPAL.png supplied by the owner; higher-resolution original of the reattached storyboard",
+  "sourceSha256": "db52c5f51f3295b90289abfbaca307d76dc1469f374741a201753138ec158f8a",
+  "width": 1536,
+  "height": 1024,
+  "count": 32768,
+  "stride": 10,
+  "windows": [
+    {
+      "left": 12,
+      "top": 80,
+      "width": 360,
+      "height": 320,
+      "frontCount": 23448,
+      "backCount": 9320
+    },
+    {
+      "left": 396,
+      "top": 80,
+      "width": 360,
+      "height": 320,
+      "frontCount": 22167,
+      "backCount": 10601
+    },
+    {
+      "left": 780,
+      "top": 80,
+      "width": 360,
+      "height": 320,
+      "frontCount": 18212,
+      "backCount": 14556
+    },
+    {
+      "left": 1164,
+      "top": 80,
+      "width": 360,
+      "height": 320,
+      "frontCount": 17643,
+      "backCount": 15125
+    },
+    {
+      "left": 12,
+      "top": 548,
+      "width": 360,
+      "height": 320,
+      "frontCount": 24017,
+      "backCount": 8751
+    },
+    {
+      "left": 396,
+      "top": 548,
+      "width": 360,
+      "height": 320,
+      "frontCount": 31098,
+      "backCount": 1670
+    },
+    {
+      "left": 780,
+      "top": 548,
+      "width": 360,
+      "height": 320,
+      "frontCount": 26763,
+      "backCount": 6005
+    },
+    {
+      "left": 1164,
+      "top": 548,
+      "width": 360,
+      "height": 320,
+      "frontCount": 18651,
+      "backCount": 14117
+    }
+  ],
+  "variants": [
+    "idle",
+    "listening",
+    "thinking",
+    "speaking",
+    "face",
+    "logo",
+    "object",
+    "transition"
+  ],
+  "encoding": "NUC3 header; eight shapes; uint16 x,y; int16 depth; uint8 sRGB r,g,b,alpha",
+  "geometry": "Exact sampled front coordinates/colors; inferred depth/back surfaces, not recovered 3D ground truth",
+  "outputSha256": "d0ec58e50319cda5c3b27385b495436b90ce2732eb0633ed5d48131f4e445e6d"
+}

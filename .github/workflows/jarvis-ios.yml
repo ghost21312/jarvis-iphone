@@ -1,0 +1,107 @@
+name: JARVIS iPhone (IPA)
+
+# Gera o IPA sem assinatura do app em apps/mobile e publica na Release
+# "ipa-latest" para instalar pelo Scarlet, Sideloadly ou AltStore.
+# Instruções de instalação: apps/mobile/INSTALAR.md
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'apps/mobile/**'
+      - 'apps/cloud-core/mobile-app/src/**'
+      - 'src/lib/speaker-*.ts'
+      - '.github/workflows/jarvis-ios.yml'
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'apps/cloud-core/mobile-app/src/**'
+      - '.github/workflows/jarvis-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Barato (Linux): testes, typecheck e build da interface antes de gastar minutos de Mac.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --prefix apps/mobile
+      - run: npm --prefix apps/mobile test
+      - run: npm --prefix apps/mobile run build
+
+  ipa:
+    needs: check
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - run: xcodebuild -version
+      - name: Interface e projeto nativo
+        env:
+          JARVIS_BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          npm ci --ignore-scripts --prefix apps/mobile
+          npm --prefix apps/mobile run build
+          cd apps/mobile && npx cap sync ios
+      - name: Compilar IPA sem assinatura
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/mobile/package.json').version")
+          ARCHIVE="$RUNNER_TEMP/JARVIS.xcarchive"
+          xcodebuild archive -project apps/mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION=${{ github.run_number }}
+          APP=$(find "$ARCHIVE/Products/Applications" -maxdepth 1 -type d -name '*.app' -print -quit)
+          test -n "$APP" && test -f "$APP/public/index.html"
+          OUT="$RUNNER_TEMP/ipa"; mkdir -p "$OUT/Payload"
+          ditto "$APP" "$OUT/Payload/$(basename "$APP")"
+          rm -rf "$OUT/Payload/"*.app/_CodeSignature
+          (cd "$OUT" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/JARVIS.ipa")
+          unzip -l JARVIS.ipa | grep -Eq 'Payload/[^/]+\.app/public/index.html'
+          ls -lh JARVIS.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: JARVIS-iPhone-sem-assinatura
+          path: JARVIS.ipa
+          retention-days: 14
+
+  release:
+    # Release "ipa-latest": baixar direto pelo Safari do iPhone e abrir no Scarlet.
+    needs: ipa
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: JARVIS-iPhone-sem-assinatura
+      - name: Atualizar Release ipa-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release delete ipa-latest --cleanup-tag --yes || true
+          gh release create ipa-latest JARVIS.ipa --target "$GITHUB_SHA" --prerelease \
+            --title "JARVIS iPhone – build ${{ github.run_number }} (${GITHUB_REF_NAME} @ ${GITHUB_SHA::7})" \
+            --notes "IPA sem assinatura gerado pelo CI a partir de ${GITHUB_SHA}. Instale pelo Scarlet, Sideloadly ou AltStore. Veja apps/mobile/INSTALAR.md."
